@@ -113,7 +113,7 @@ fun App(deviceId: String, clientId: String, settings: AppSettings) {
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Header(ui.state)
+                Header()
                 TopMenu(screen = screen, onSelect = { screen = it })
 
                 when (screen) {
@@ -132,8 +132,9 @@ fun App(deviceId: String, clientId: String, settings: AppSettings) {
                     )
                     else -> InteractiveScreen(
                         state = ui.state,
-                        level = ui.audioLevel,
+                        level = if (interactiveActive) ui.audioLevel else 0f,
                         lastText = ui.lastText,
+                        orbEmoji = ui.orbEmoji,
                         active = interactiveActive,
                         onToggle = {
                             if (interactiveActive) client.endInteractive()
@@ -180,15 +181,16 @@ private fun InteractiveScreen(
     state: AssistantState,
     level: Float,
     lastText: String,
+    orbEmoji: String?,
     active: Boolean,
     onToggle: () -> Unit
 ) {
     Card(colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.08f)), shape = RoundedCornerShape(32.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Interactive mode", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(state.label(), color = state.color(), style = MaterialTheme.typography.bodyLarge)
-            XiaoZhiOrb(state = state, level = level)
+            XiaoZhiOrb(state = state, level = level, orbEmoji = orbEmoji)
             VoiceLine(level)
+            StatusBadge(state = state)
             Button(
                 onClick = onToggle,
                 modifier = Modifier.fillMaxWidth().height(56.dp),
@@ -202,7 +204,7 @@ private fun InteractiveScreen(
 }
 
 @Composable
-private fun XiaoZhiOrb(state: AssistantState, level: Float) {
+private fun XiaoZhiOrb(state: AssistantState, level: Float, orbEmoji: String?) {
     val ringColor = when (state) {
         AssistantState.Connected, AssistantState.Interactive -> Color(0xFF34D399)
         AssistantState.Listening -> Color(0xFF38BDF8)
@@ -211,6 +213,7 @@ private fun XiaoZhiOrb(state: AssistantState, level: Float) {
         is AssistantState.Error -> Color(0xFFF87171)
         AssistantState.Idle -> Color(0xFF475569)
     }
+    val displayLevel = meterLevel(level)
     Box(
         Modifier
             .size(152.dp)
@@ -221,12 +224,12 @@ private fun XiaoZhiOrb(state: AssistantState, level: Float) {
     ) {
         Box(
             Modifier
-                .size((82 + level * 34).dp)
+                .size((78 + displayLevel * 50).dp)
                 .clip(CircleShape)
                 .background(ringColor.copy(alpha = 0.88f)),
             contentAlignment = Alignment.Center
         ) {
-            Text("Z", color = Color.White, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black)
+            Text(orbEmoji ?: "Z", color = Color.White, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black)
         }
     }
 }
@@ -234,16 +237,18 @@ private fun XiaoZhiOrb(state: AssistantState, level: Float) {
 @Composable
 private fun VoiceLine(level: Float) {
     Canvas(Modifier.fillMaxWidth().height(84.dp)) {
-        val lineColor = if (level > 0.08f) Color(0xFF38BDF8) else Color(0xFF475569)
+        val displayLevel = meterLevel(level)
+        val lineColor = if (displayLevel > 0.12f) Color(0xFF38BDF8) else Color(0xFF475569)
         val points = 28
         val stepX = size.width / (points - 1)
         val centerY = size.height / 2f
-        val amplitude = size.height * (0.10f + (level.coerceIn(0f, 1f) * 0.34f))
+        val amplitude = size.height * (0.12f + (displayLevel * 0.52f))
         val path = Path().apply {
             moveTo(0f, centerY)
             for (i in 1 until points) {
                 val wave = kotlin.math.sin(i * 0.55f).toFloat() * 0.55f + kotlin.math.cos(i * 0.23f).toFloat() * 0.25f
-                val y = centerY - (wave * amplitude)
+                val accent = kotlin.math.sin((i + displayLevel * 8f) * 0.8f).toFloat() * (0.15f + displayLevel * 0.35f)
+                val y = centerY - ((wave + accent) * amplitude)
                 lineTo(i * stepX, y)
             }
         }
@@ -254,6 +259,26 @@ private fun VoiceLine(level: Float) {
             strokeWidth = 2.dp.toPx()
         )
         drawPath(path = path, color = lineColor, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round))
+    }
+}
+
+private fun meterLevel(level: Float): Float {
+    val clamped = level.coerceIn(0f, 1f)
+    if (clamped <= 0f) return 0f
+    return kotlin.math.sqrt(clamped) * 0.85f + clamped * 0.25f
+}
+
+@Composable
+private fun StatusBadge(state: AssistantState) {
+    val color = state.color()
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(color.copy(alpha = 0.18f))
+            .border(1.dp, color.copy(alpha = 0.75f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Text(state.label(), color = color, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -326,12 +351,11 @@ private fun PttScreen(
 }
 
 @Composable
-private fun Header(state: AssistantState) {
+private fun Header() {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(54.dp).clip(CircleShape).background(Color(0xFF38BDF8)), contentAlignment = Alignment.Center) { Text("Z", color = Color(0xFF06111F), fontWeight = FontWeight.Black) }
         Column(Modifier.weight(1f)) {
             Text("Zephyr", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text(state.label(), color = state.color(), style = MaterialTheme.typography.bodyLarge)
         }
     }
 }

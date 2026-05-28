@@ -95,19 +95,38 @@ class PcmDevAudioTransport(private val scope: CoroutineScope) : AudioTransport {
     }
 }
 
+private var smoothedLevel = 0f
+
 fun calculateLevel(bytes: ByteArray, length: Int): Float {
-    if (length < 2) return 0f
+    if (length < 2) {
+        smoothedLevel = 0f
+        return 0f
+    }
     var sum = 0.0
+    var peak = 0
     var count = 0
     var i = 0
     while (i + 1 < length) {
         val sample = ((bytes[i + 1].toInt() shl 8) or (bytes[i].toInt() and 0xff)).toShort().toInt()
+        val absSample = kotlin.math.abs(sample)
+        if (absSample > peak) peak = absSample
         val normalized = sample / 32768.0
         sum += normalized * normalized
         count++
         i += 2
     }
-    if (count == 0) return 0f
+    if (count == 0) {
+        smoothedLevel = 0f
+        return 0f
+    }
     val rms = kotlin.math.sqrt(sum / count).toFloat()
-    return (rms * 4f).coerceIn(0f, 1f)
+    val peakNorm = peak / 32768f
+    val boosted = ((rms * 6.5f) + (peakNorm * 1.8f)).coerceIn(0f, 1f)
+    val target = kotlin.math.sqrt(boosted).coerceIn(0f, 1f)
+    smoothedLevel = if (target > smoothedLevel) {
+        smoothedLevel * 0.35f + target * 0.65f
+    } else {
+        smoothedLevel * 0.82f + target * 0.18f
+    }
+    return smoothedLevel.coerceIn(0f, 1f)
 }
